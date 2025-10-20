@@ -1,7 +1,6 @@
-import 'dart:typed_data';                      // ✅ untuk web bytes
-import 'package:flutter/foundation.dart' show kIsWeb; // ✅ deteksi web
-import 'dart:io' as io;                         // ✅ untuk mobile File
-
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'dart:io' as io;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../models/item.dart';
@@ -30,9 +29,10 @@ class _ItemFormPageState extends State<ItemFormPage> {
   final lokasiC = TextEditingController();
   final notesC = TextEditingController();
 
-  // 🔹 Gambar: pisah untuk web & mobile
-  io.File? _pickedImageFile;        // Mobile
-  Uint8List? _pickedImageBytes;     // Web
+  io.File? _pickedImageFile;
+  Uint8List? _pickedImageBytes;
+
+  bool isLoading = false; // ✅ untuk loading tombol
 
   final List<String> kategoriList = ["Laptop", "Proyektor", "Printer", "Alat Uji", "Lainnya"];
   final List<String> kondisiList = ["Normal", "Layak", "Tidak Layak", "Rusak"];
@@ -65,20 +65,17 @@ class _ItemFormPageState extends State<ItemFormPage> {
     setState(() => kodes = data);
   }
 
-  /// 🔹 Pilih gambar yang mendukung Web & Mobile
   Future<void> _pickImage() async {
     final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
     if (picked == null) return;
 
     if (kIsWeb) {
-      // Web: baca sebagai bytes
       final bytes = await picked.readAsBytes();
       setState(() {
         _pickedImageBytes = bytes;
         _pickedImageFile = null;
       });
     } else {
-      // Mobile: simpan sebagai File
       setState(() {
         _pickedImageFile = io.File(picked.path);
         _pickedImageBytes = null;
@@ -87,31 +84,36 @@ class _ItemFormPageState extends State<ItemFormPage> {
   }
 
   Future<void> _save() async {
-    if (_formKey.currentState!.validate()) {
-      final kategoriValue =
-          selectedKategori == "Lainnya" ? kategoriLainnyaC.text : selectedKategori!;
+    if (!_formKey.currentState!.validate()) return;
 
-      final item = Item(
-        id: widget.item?.id ?? '',
-        kodeId: selectedKodeId!,
-        name: nameC.text,
-        kategori: kategoriValue,
-        kondisi: selectedKondisi!,
-        harga: int.tryParse(hargaC.text) ?? 0,
-        lokasi: lokasiC.text,
-        notes: notesC.text,
-        kodeBarang: widget.item?.kodeBarang ?? '',
-        gambar: widget.item?.gambar,
-        kode: '',
-        jumlah: widget.item?.jumlah ?? 0,
-      );
+    setState(() => isLoading = true);
 
-      bool success;
+    final kategoriValue = selectedKategori == "Lainnya"
+        ? kategoriLainnyaC.text
+        : selectedKategori!;
+
+    final item = Item(
+      id: widget.item?.id ?? '',
+      kodeId: selectedKodeId!,
+      name: nameC.text,
+      kategori: kategoriValue,
+      kondisi: selectedKondisi!,
+      harga: int.tryParse(hargaC.text) ?? 0,
+      lokasi: lokasiC.text,
+      notes: notesC.text,
+      kodeBarang: widget.item?.kodeBarang ?? '',
+      gambar: widget.item?.gambar,
+      kode: '',
+      jumlah: widget.item?.jumlah ?? 0,
+    );
+
+    bool success = false;
+    try {
       if (widget.item == null) {
         success = await ApiService.createItem(
           item,
           imageFile: _pickedImageFile,
-          imageBytes: _pickedImageBytes, // kirim bytes bila web
+          imageBytes: _pickedImageBytes,
         );
       } else {
         success = await ApiService.updateItem(
@@ -121,13 +123,13 @@ class _ItemFormPageState extends State<ItemFormPage> {
         );
       }
 
-      if (success) {
-        Navigator.pop(context, true);
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Gagal simpan data")),
-        );
-      }
+      if (success && mounted) Navigator.pop(context, true);
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal menyimpan data: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => isLoading = false);
     }
   }
 
@@ -135,9 +137,9 @@ class _ItemFormPageState extends State<ItemFormPage> {
   Widget build(BuildContext context) {
     Widget preview;
     if (_pickedImageBytes != null) {
-      preview = Image.memory(_pickedImageBytes!, height: 120); // Web preview
+      preview = Image.memory(_pickedImageBytes!, height: 120);
     } else if (_pickedImageFile != null) {
-      preview = Image.file(_pickedImageFile!, height: 120);    // Mobile preview
+      preview = Image.file(_pickedImageFile!, height: 120);
     } else if (widget.item?.gambar != null) {
       preview = Image.network(
         "http://127.0.0.1:8000/storage/${widget.item!.gambar}",
@@ -155,12 +157,12 @@ class _ItemFormPageState extends State<ItemFormPage> {
           key: _formKey,
           child: ListView(
             children: [
-              // 🔹 Dropdown pilih kode dari Laravel
               DropdownButtonFormField<String>(
-                initialValue: selectedKodeId,
-                items: kodes
-                    .map((k) => DropdownMenuItem(value: k.id, child: Text(k.kode)))
-                    .toList(),
+                value: selectedKodeId,
+                items: kodes.map((k) => DropdownMenuItem(
+                  value: k.id,
+                  child: Text(k.kode),
+                )).toList(),
                 onChanged: (v) => setState(() => selectedKodeId = v),
                 decoration: const InputDecoration(labelText: "Pilih Kode"),
                 validator: (v) => v == null ? "Wajib pilih kode" : null,
@@ -172,9 +174,8 @@ class _ItemFormPageState extends State<ItemFormPage> {
                 validator: (v) => v!.isEmpty ? "Nama wajib diisi" : null,
               ),
 
-              // 🔹 Dropdown kategori
               DropdownButtonFormField<String>(
-                initialValue: selectedKategori,
+                value: selectedKategori,
                 items: kategoriList
                     .map((k) => DropdownMenuItem(value: k, child: Text(k)))
                     .toList(),
@@ -195,9 +196,8 @@ class _ItemFormPageState extends State<ItemFormPage> {
                   },
                 ),
 
-              // 🔹 Dropdown kondisi
               DropdownButtonFormField<String>(
-                initialValue: selectedKondisi,
+                value: selectedKondisi,
                 items: kondisiList
                     .map((k) => DropdownMenuItem(value: k, child: Text(k)))
                     .toList(),
@@ -224,17 +224,33 @@ class _ItemFormPageState extends State<ItemFormPage> {
               const SizedBox(height: 10),
               preview,
               TextButton.icon(
-                onPressed: _pickImage,
+                onPressed: isLoading ? null : _pickImage,
                 icon: const Icon(Icons.image),
                 label: const Text("Pilih Gambar"),
               ),
 
               const SizedBox(height: 20),
-              ElevatedButton(onPressed: _save, child: const Text("Simpan")),
+              SizedBox(
+                width: double.infinity,
+                height: 45,
+                child: ElevatedButton(
+                  onPressed: isLoading ? null : _save,
+                  child: isLoading
+                      ? const SizedBox(
+                          height: 22,
+                          width: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Text(widget.item == null ? 'Simpan' : 'Update'),
+                ),
+              ),
             ],
           ),
         ),
-      )
+      ),
     );
   }
 }
